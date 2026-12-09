@@ -476,9 +476,9 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 // run ends (clearing busyKey). runConversation wraps it in a goroutine for the
 // fire-and-forget chat path; the P3 trigger queue calls it directly so it can wait
 // for completion before starting the next queued fire for the same agent.
-func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
+func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string, taskIDs ...int64) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
-	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+	s.runConversationTurn(ctx, cancel, c, msg, busyKey, taskIDs...)
 }
 
 // Register cancellation before returning 202, so an immediate stop/delete cannot
@@ -493,7 +493,7 @@ func (s *Server) conversationRunContext(id int64, busyKey string) (context.Conte
 	return ctx, cancel
 }
 
-func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
+func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string, taskIDs ...int64) {
 	defer func() {
 		cancel(agent.AbortChatTurnFinished)
 		s.chatMu.Lock()
@@ -544,6 +544,13 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	if ca == nil {
 		finishReason = s.chatUnavailableReason()
 		return
+	}
+	// Triggered reporter runs need the source task on the ChatAgent so the
+	// finding/context tools see a non-zero RunInfo.TaskID.
+	if len(taskIDs) > 0 && taskIDs[0] > 0 {
+		if task, ok := s.m.Task(strconv.FormatInt(taskIDs[0], 10)); ok {
+			ca = ca.WithTaskPolicy(s.m.Assets(), taskIDs[0], s.m.TaskProxyAddr(), s.m.TaskProxyCACert(), task.Guard)
+		}
 	}
 	pg := s.m.pg
 	if c.AgentKey == db.FindingRetestAgentKey {
@@ -870,7 +877,7 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 	s.chatMu.Lock()
 	s.chatBusy[busyKey] = true
 	s.chatMu.Unlock()
-	s.runConversationSync(c, msg, busyKey)
+	s.runConversationSync(c, msg, busyKey, item.taskID)
 }
 
 // firstLine returns a single-line, length-capped preview (shared with summaries).

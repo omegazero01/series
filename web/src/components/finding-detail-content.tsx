@@ -4,11 +4,12 @@ import * as React from "react";
 
 import Link from "next/link";
 
+import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
-import { FindingReproductionPanel } from "@/components/finding-reproduction-panel";
 import { FindingDeleteDialog } from "@/components/finding-delete-dialog";
+import { FindingReproductionPanel } from "@/components/finding-reproduction-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
@@ -33,6 +34,12 @@ import { api } from "@/lib/api";
 import { FINDING_STATUSES, findingRowKey, SEVERITIES } from "@/lib/findings";
 import { statusMeta } from "@/lib/status";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
+
+function findingTechnicalAppendix(detail?: string): string {
+  if (!detail) return "";
+  const match = detail.match(/<!--\s*SERIES:TECHNICAL:BEGIN\s*-->([\s\S]*?)<!--\s*SERIES:TECHNICAL:END\s*-->/i);
+  return match?.[1]?.trim() ?? "";
+}
 
 type DetailProps = {
   finding: Finding;
@@ -145,6 +152,7 @@ export function FindingDetailContent({
   const id = finding.finding_id ?? "";
   const readOnly = !!finding.inherited || !id;
   const [busy, setBusy] = React.useState(false);
+  const [reportBusy, setReportBusy] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState({
     name: finding.name ?? "",
@@ -165,16 +173,44 @@ export function FindingDetailContent({
       setBusy(false);
     }
   }
+  async function regenerateReport() {
+    if (readOnly || !id || reportBusy) return;
+    setReportBusy(true);
+    try {
+      const result = await api.generateFindingReports([id]);
+      if (result.skipped.length) {
+        toast.warning(result.skipped[0]?.reason ?? "报告任务未排入");
+        return;
+      }
+      toast.success(finding.report_submission ? "已排入重新出具任务" : "已排入报告出具任务");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setReportBusy(false);
+    }
+  }
   const detailHref = id
     ? `/function/findings/detail?id=${encodeURIComponent(id)}${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`
     : null;
+  const technicalAppendix = findingTechnicalAppendix(finding.report_detail);
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <Card>
-        <CardHeader>
+      <Card className="xl:flex xl:h-[calc(100dvh-10rem)] xl:min-h-[32rem] xl:flex-col xl:overflow-hidden">
+        <CardHeader className="xl:shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>漏洞详情</CardTitle>
             <div className="flex flex-wrap gap-2">
+              {!readOnly && id && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || reportBusy}
+                  onClick={() => void regenerateReport()}
+                >
+                  <RefreshCwIcon className={reportBusy ? "animate-spin" : undefined} data-icon="inline-start" />
+                  {reportBusy ? "提交中…" : finding.report_submission ? "重新出具" : "出具报告"}
+                </Button>
+              )}
               {detailHref && (
                 <Button asChild variant="outline" size="sm">
                   <Link href={detailHref}>独立详情 / 链路图 ↗</Link>
@@ -211,7 +247,7 @@ export function FindingDetailContent({
             <span className="text-muted-foreground text-xs">{new Date(finding.ts).toLocaleString("zh-CN")}</span>
           </div>
         </CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-4">
+        <CardContent className="flex min-w-0 flex-col gap-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
           <div className="flex flex-wrap gap-3">
             <Select
               value={finding.severity}
@@ -275,18 +311,6 @@ export function FindingDetailContent({
               )}
             </div>
           </div>
-          {finding.reproduction?.steps?.length ? (
-            <FindingReproductionPanel reproduction={finding.reproduction} findingId={id} contextTask={contextTask} />
-          ) : null}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="font-medium">证据 / PoC</h3>
-              {finding.evidence && <CopyButton text={finding.evidence} />}
-            </div>
-            <pre className="max-h-[46vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs">
-              {finding.evidence || "暂无证据。"}
-            </pre>
-          </div>
           <div>
             <div className="mb-2 flex items-center justify-between">
               <h3 className="font-medium">详细报告</h3>
@@ -297,13 +321,36 @@ export function FindingDetailContent({
                 <AlertDescription>流量证据已变更，详细报告待更新。</AlertDescription>
               </Alert>
             )}
-            <div className="max-h-[60vh] overflow-auto">
-              {finding.report ? (
-                <Markdown text={finding.report} />
-              ) : (
+            <div className="min-w-0">
+              {finding.report && <Markdown text={finding.report} report />}
+              {!finding.report && !!finding.reproduction?.steps?.length && (
+                <FindingReproductionPanel reproduction={finding.reproduction} findingId={id} />
+              )}
+              {!finding.report && !finding.reproduction?.steps?.length && (
                 <p className="text-muted-foreground">暂无详细报告。</p>
               )}
             </div>
+          </div>
+          <div className="border-t pt-4">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="font-medium">提交版报告</h3>
+              {finding.report_submission && <CopyButton text={finding.report_submission} />}
+            </div>
+            <div className="min-w-0">
+              {finding.report_submission ? (
+                <Markdown text={finding.report_submission} report />
+              ) : (
+                <p className="text-muted-foreground">暂无提交版报告。</p>
+              )}
+            </div>
+            {findingTechnicalAppendix(finding.report_detail) && (
+              <details className="mt-4 rounded-md border p-3">
+                <summary className="cursor-pointer text-sm font-medium">技术细节（技术附录，不导出）</summary>
+                <div className="mt-3 max-h-[60vh] overflow-auto">
+                  <Markdown text={findingTechnicalAppendix(finding.report_detail)} />
+                </div>
+              </details>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -555,7 +555,7 @@ export const api = {
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
   findingStats: () => get<FindingStats>("/exploration/findings/stats"),
-  // 未出具提交版报告的漏洞（补出报告弹窗）。
+  // missingFindingReports lists findings with no human submission report.
   missingFindingReports: (q: { page: number; pageSize: number } & Omit<FindingQuery, "page" | "pageSize">) => {
     const p = findingFilterParams(q);
     p.set("missing_report", "1");
@@ -564,7 +564,7 @@ export const api = {
     p.set("limit", String(q.pageSize));
     return get<FindingsPage>(`/exploration/findings/report-missing?${p.toString()}`);
   },
-  // 为选中漏洞逐个排入 reporter 运行；不会新建 finding。
+  // generateFindingReports 为选中漏洞排入提交版报告撰写任务。
   generateFindingReports: (findingIDs: string[]) =>
     post<{ queued: number; skipped: { finding_id: string; reason: string }[] }>(
       "/exploration/findings/reports",

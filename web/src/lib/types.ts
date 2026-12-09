@@ -600,8 +600,9 @@ export interface Finding {
   status: FindingStatus;
   summary: string;
   evidence: string;
-  report?: string; // 人类提交版(Markdown);仅详情接口返回,列表为空
-  report_detail?: string; // 完整技术明细(Markdown);内部检索用,不导出
+  report?: string; // 详细报告(Markdown);仅详情接口返回,列表为空
+  report_submission?: string; // 提交版报告(Markdown);仅详情接口返回,列表为空
+  report_detail?: string; // 提交版技术附录(Markdown);折叠展示,不导出
   intent_id?: string;
   param_id?: string;
   task_id?: string;

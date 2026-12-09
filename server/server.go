@@ -240,7 +240,6 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		wireTools(m.pg, domainReg, m.dir) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)                 // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.seedOrchestrationTools()        // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
-		s.disableLegacyReporterTrigger()  // 旧库关闭 report_finding 触发队列，改走持久化报告任务
 		s.wireContextReads()
 		if err := migrateContextCatalog(m.pg); err != nil {
 			log.Printf("[tools] 上下文工具迁移失败，禁止 Agent 装配: %v", err)
@@ -254,9 +253,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		if !preview {
 			go s.evidenceStore().RunGC(s.ctx)
-			s.seedPythonInterpreter()          // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-			go newScheduler(s).Run(s.ctx)      // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
-			go s.runFindingReportWorker(s.ctx) // 报告任务旁路 worker，不参与 Worker/Planner 队列
+			s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
+			go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 			// Fill the tool cache for any enabled MCP that has none yet (notably the
 			// seeded Playwright MCP on first run). Async so it never blocks startup.
 			go s.discoverEmptyMCPsOnStartup()
@@ -959,9 +957,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/findings/groups", s.findingGroups)
 	mux.HandleFunc("GET /api/exploration/findings/asset-tree", s.findingAssetTree)
 	mux.HandleFunc("GET /api/exploration/findings/stats", s.findingStats)
+	mux.HandleFunc("GET /api/exploration/findings/export", s.findingsExport)
 	mux.HandleFunc("GET /api/exploration/findings/report-missing", s.missingFindingReports)
 	mux.HandleFunc("POST /api/exploration/findings/reports", s.generateFindingReports)
-	mux.HandleFunc("GET /api/exploration/findings/export", s.findingsExport)
 	s.registerFindingTraffic(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}", s.getFinding)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", s.findingLineage)
@@ -2402,6 +2400,12 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(stage)
+	if format == "md-zip" {
+		if err = s.evidenceStore().StageFindingsExport(r.Context(), fs, stage, true); err != nil {
+			evidenceError(w, err)
+			return
+		}
+	}
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	setDownload := func(contentType, filename string) {
@@ -2410,10 +2414,10 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch format {
-	case "md-report", "md-single":
+	case "md-report":
 		setDownload("text/markdown; charset=utf-8", "findings-report-"+stamp+".md")
 		_, _ = w.Write([]byte(report.FindingsReportMarkdown(fs)))
-	case "md-report-zip", "md-zip":
+	case "md-report-zip":
 		path := filepath.Join(stage, "findings-report.zip")
 		if err := buildFindingsReportZip(path, fs); err != nil {
 			writeErr(w, 500, err.Error())
@@ -2427,6 +2431,23 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 		defer file.Close()
 		setDownload("application/zip", "findings-report-"+stamp+".zip")
 		http.ServeContent(w, r, "findings-report.zip", now, file)
+	case "md-single":
+		setDownload("text/markdown; charset=utf-8", "findings-"+stamp+".md")
+		_, _ = w.Write([]byte(report.FindingsMarkdown(fs, now)))
+	case "md-zip":
+		path := filepath.Join(stage, "findings.zip")
+		if err := buildFindingsEvidenceZip(path, fs, stage, now); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		defer file.Close()
+		setDownload("application/zip", "findings-"+stamp+".zip")
+		http.ServeContent(w, r, "findings.zip", now, file)
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
 		_, _ = w.Write(report.FindingsCSV(fs))
@@ -2438,10 +2459,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 				f.TrafficBindings[i].Snapshot.ReqHead = ""
 				f.TrafficBindings[i].Snapshot.RespHead = ""
 			}
-			dto := findingFromDB(f, assets)
-			// JSON 也只导出人类提交版：技术明细只供 context_search 使用。
-			dto.ReportDetail = ""
-			out = append(out, dto)
+			out = append(out, findingFromDB(f, assets))
 		}
 		setDownload("application/json; charset=utf-8", "findings-"+stamp+".json")
 		enc := json.NewEncoder(w)

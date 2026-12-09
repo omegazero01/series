@@ -15,7 +15,16 @@ import { FindingsToolbar } from "@/components/findings-toolbar";
 import { useNotificationRead } from "@/components/task-notifications";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import { findingRowKey, selectFinding } from "@/lib/findings";
@@ -43,6 +52,11 @@ function TaskFindings({ taskId }: { taskId: string }) {
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
   const [exporting, setExporting] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [exportScope, setExportScope] = React.useState<"filtered" | "selected">("filtered");
+  const [exportFormat, setExportFormat] = React.useState<
+    "md-report" | "md-report-zip" | "csv" | "json"
+  >("md-report-zip");
   const [error, setError] = React.useState("");
   const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
   const changeFilters = React.useCallback((value: Partial<TaskFindingFilters>) => {
@@ -99,11 +113,27 @@ function TaskFindings({ taskId }: { taskId: string }) {
       return next;
     });
   }
-  async function exportSelected() {
-    if (exporting || !selectedIds.size) return;
+  function openExport() {
+    setExportScope(selectedIds.size > 0 ? "selected" : "filtered");
+    setExportOpen(true);
+  }
+  async function doExport() {
+    if (exporting) return;
     setExporting(true);
     try {
-      await api.exportFindings({ format: "md-report-zip", scope: "selected", ids: [...selectedIds] });
+      await api.exportFindings({
+        format: exportFormat,
+        scope: exportScope,
+        filters: {
+          task: taskId,
+          severity: filters.severity,
+          status: filters.status,
+          query: filters.query,
+          sort: "time",
+        },
+        ids: [...selectedIds],
+      });
+      setExportOpen(false);
       toast.success("已开始下载导出文件");
     } catch (e) {
       toast.error(`导出失败：${(e as Error).message}`);
@@ -155,14 +185,15 @@ function TaskFindings({ taskId }: { taskId: string }) {
             <FindingReportBackfill taskId={taskId} />
             <FindingSuppressionRules taskId={taskId} readOnly={filters.scope === "inherited"} />
             <Button
-              variant="ghost"
-              size="icon"
-              aria-label="导出选中发现"
-              title="选中发现后导出"
-              onClick={() => void exportSelected()}
-              disabled={exporting || selectedIds.size === 0}
+              variant="outline"
+              size="sm"
+              aria-label="导出发现"
+              title="导出发现"
+              onClick={openExport}
+              disabled={exporting}
             >
               {exporting ? <Spinner /> : <DownloadIcon />}
+              导出
             </Button>
             {selectedIds.size > 0 && <span className="text-muted-foreground text-xs">已选 {selectedIds.size} 条</span>}
           </>
@@ -247,6 +278,67 @@ function TaskFindings({ taskId }: { taskId: string }) {
           )}
         </div>
       </FindingPresentation>
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>导出发现</DialogTitle>
+            <DialogDescription>选择导出范围与格式，生成后浏览器会自动下载。</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-5 py-1">
+            <div className="flex flex-col gap-2">
+              <span className="text-muted-foreground text-xs">导出范围</span>
+              <RadioGroup
+                value={exportScope}
+                onValueChange={(value) => setExportScope(value as "filtered" | "selected")}
+              >
+                <label htmlFor="task-export-scope-filtered" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="task-export-scope-filtered" value="filtered" /> 导出当前筛选结果（共{" "}
+                  {data?.total ?? 0} 条）
+                </label>
+                <label
+                  htmlFor="task-export-scope-selected"
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <RadioGroupItem
+                    id="task-export-scope-selected"
+                    value="selected"
+                    disabled={selectedIds.size === 0}
+                  />{" "}
+                  导出勾选的 {selectedIds.size} 条
+                </label>
+              </RadioGroup>
+            </div>
+            <div className="flex flex-col gap-2">
+              <span className="text-muted-foreground text-xs">导出格式</span>
+              <RadioGroup
+                value={exportFormat}
+                onValueChange={(value) => setExportFormat(value as typeof exportFormat)}
+              >
+                <label htmlFor="task-export-format-md-report" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="task-export-format-md-report" value="md-report" /> 提交报告（单个 .md 文件）
+                </label>
+                <label htmlFor="task-export-format-md-report-zip" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="task-export-format-md-report-zip" value="md-report-zip" /> 提交报告（一漏洞一 .md，打包 .zip）
+                </label>
+                <label htmlFor="task-export-format-csv" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="task-export-format-csv" value="csv" /> CSV 表格（.csv）
+                </label>
+                <label htmlFor="task-export-format-json" className="flex items-center gap-2 text-sm">
+                  <RadioGroupItem id="task-export-format-json" value="json" /> JSON（.json）
+                </label>
+              </RadioGroup>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExportOpen(false)} disabled={exporting}>
+              取消
+            </Button>
+            <Button onClick={() => void doExport()} disabled={exporting || (exportScope === "selected" && selectedIds.size === 0)}>
+              <DownloadIcon /> {exporting ? "导出中…" : "导出"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
