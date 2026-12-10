@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/neouks/series/db"
@@ -116,6 +117,47 @@ func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) 
 			}
 			if len(snapshots) == 0 || snapshots[len(snapshots)-1].Version != last.Version {
 				t.Fatal("side request replaced main checkpoint")
+			}
+		})
+	}
+}
+
+func TestSideCaptureUsesOneParent(t *testing.T) {
+	tests := []struct {
+		name string
+		run  RunInfo
+		want sidequestion.Parent
+	}{
+		{"report conversation", RunInfo{SessionID: "conv-12", TaskID: 34}, sidequestion.Parent{ConversationID: 12}},
+		{"conversation with full task context", RunInfo{SessionID: "conv-12", TaskID: 34, ExplorationID: 56, IntentID: 78}, sidequestion.Parent{ConversationID: 12}},
+		{"standalone conversation", RunInfo{SessionID: "conv-12"}, sidequestion.Parent{ConversationID: 12}},
+		{"task main", RunInfo{TaskID: 34, ExplorationID: 56}, sidequestion.Parent{TaskID: 34, ExplorationID: 56}},
+		{"task worker", RunInfo{TaskID: 34, ExplorationID: 56, IntentID: 78}, sidequestion.Parent{TaskID: 34, ExplorationID: 56, IntentID: 78}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var snapshots []sidequestion.Snapshot
+			ctx := sidequestion.WithPublisher(WithRunInfo(t.Context(), tc.run), func(s sidequestion.Snapshot) {
+				snapshots = append(snapshots, s)
+			})
+			opts := agentcore.Options{Provider: sidequestion.Bind(&sideAgentProvider{calls: 1}, sidequestion.Model{Model: "fixture"})}
+			ctx = attachSideCapture(ctx, &opts)
+			if opts.Deps.CallModelSync == nil {
+				t.Fatal("side capture was not attached")
+			}
+			if _, _, _, err := opts.Deps.CallModelSync(ctx, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("fixture")}}); err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshots) == 0 {
+				t.Fatal("no side snapshots published")
+			}
+			for _, snap := range snapshots {
+				if snap.Parent != tc.want {
+					t.Fatalf("snapshot parent = %+v, want %+v", snap.Parent, tc.want)
+				}
+			}
+			if run := RunInfoFrom(ctx); run.TaskID != tc.run.TaskID || run.ExplorationID != tc.run.ExplorationID || run.IntentID != tc.run.IntentID {
+				t.Fatalf("capture changed the task context of the agent: %+v", run)
 			}
 		})
 	}
