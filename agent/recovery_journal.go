@@ -107,13 +107,7 @@ func (j *recoveryJournal) openIndex() error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	// Windows 路径需要前导斜杠，否则 file: 会把盘符当主机名（C:%5C... 非法授权）。
-	p := filepath.ToSlash(path)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	u := url.URL{Scheme: "file", Path: p}
-	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(1000)")
+	db, err := sql.Open("sqlite", recoveryIndexDSN(path))
 	if err != nil {
 		return err
 	}
@@ -140,6 +134,16 @@ func (j *recoveryJournal) openIndex() error {
 		}
 	}
 	return nil
+}
+
+func recoveryIndexDSN(path string) string {
+	// SQLite treats file:E:\\... as a URI with E: as its authority. The
+	// driver accepts Windows paths directly and still applies DSN pragmas.
+	if filepath.VolumeName(path) != "" {
+		return path + "?_pragma=busy_timeout(1000)"
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	return u.String() + "?_pragma=busy_timeout(1000)"
 }
 
 func (j *recoveryJournal) Close() error {

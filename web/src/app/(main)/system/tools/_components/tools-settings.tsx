@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -293,8 +293,6 @@ function ToolEditor({
 }
 
 // ToolGridCard is one clickable tile in the catalog grid.
-const loadingLabels = { resident: "常驻", on_demand: "按需", disabled: "已停用", forbidden: "角色不允许" } as const;
-
 function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
   return (
     <button
@@ -313,11 +311,6 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
             自定义·{tool.kind}
           </Badge>
         )}
-        {tool.deferred && (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-            deferred
-          </Badge>
-        )}
         {!tool.enabled && (
           <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
             已停用
@@ -332,12 +325,11 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
         </Badge>
       </div>
       <p className="text-muted-foreground line-clamp-1 h-4 text-xs">{tool.description || "（无描述）"}</p>
-      {tool.system && tool.schema_bytes != null && <p className="text-muted-foreground text-xs">参数 Schema：{tool.schema_bytes.toLocaleString()} 字节</p>}
       <div className="mt-auto flex flex-wrap gap-1 pt-1">
         {tool.agents.length === 0 && <span className="text-muted-foreground text-[10px]">（未绑定 Agent）</span>}
         {tool.agents.map((a) => (
           <Badge key={a} variant="outline" className="px-1.5 py-0 text-[10px]">
-            {a}{tool.loading?.[a] ? ` · ${loadingLabels[tool.loading[a]]}` : ""}
+            {a}
           </Badge>
         ))}
       </div>
@@ -349,9 +341,6 @@ export default function ToolsPage() {
   const [tools, setTools] = React.useState<Tool[]>([]);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [captureOn, setCaptureOn] = React.useState(false);
-  const [loadingMode, setLoadingMode] = React.useState<"on_demand" | "direct">("on_demand");
-  const [loadingReady, setLoadingReady] = React.useState(false);
-  const [savingLoading, setSavingLoading] = React.useState(false);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
   const [customEdit, setCustomEdit] = React.useState<Tool | "new" | null>(null);
 
@@ -371,23 +360,11 @@ export default function ToolsPage() {
       });
     api
       .settings()
-      .then((s) => { setCaptureOn(!!s.traffic_capture); setLoadingMode(s.builtin_tool_loading ?? "on_demand"); setLoadingReady(true); })
+      .then((s) => setCaptureOn(!!s.traffic_capture))
       .catch(() => {
         /* optional page data */
       });
   }, [reload]);
-
-  const saveLoading = async (onDemand: boolean) => {
-    const next = onDemand ? "on_demand" : "direct";
-    setSavingLoading(true);
-    try {
-      await api.setSettings({ builtin_tool_loading: next });
-      setLoadingMode(next);
-      reload();
-      toast.success("加载模式已保存，将在新建运行器时生效");
-    } catch (error) { toast.error(error instanceof Error ? error.message : "保存失败"); }
-    finally { setSavingLoading(false); }
-  };
 
   const [query, setQuery] = React.useState("");
 
@@ -430,24 +407,6 @@ export default function ToolsPage() {
           />
         </div>
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>内置工具加载</CardTitle>
-          <CardDescription>这里展示配置预览；开启模型录制后，每次请求实际声明的工具可在请求诊断的 active_tools 中查看。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <Field orientation="horizontal" data-disabled={!loadingReady || savingLoading}>
-              <FieldContent>
-                <FieldLabel htmlFor="builtin-on-demand">按需加载内置工具</FieldLabel>
-                <FieldDescription>开启后常驻角色高频工具，其余通过 tool_search 加载；加载后稳定保留；仅当按需定义自身超过预算时淘汰较久未使用的工具，正文增长由上下文管理处理。关闭则直接声明已授权工具；角色无法使用 tool_search 时也自动直接声明。模式在新建运行器时读取，自定义工具与 MCP 仍沿用各自的发现机制。</FieldDescription>
-              </FieldContent>
-              <Switch id="builtin-on-demand" checked={loadingMode === "on_demand"} disabled={!loadingReady || savingLoading} onCheckedChange={saveLoading} />
-            </Field>
-          </FieldGroup>
-        </CardContent>
-      </Card>
 
       <Tabs defaultValue="system">
         <TabsList>
@@ -610,7 +569,6 @@ function CustomToolDialog({
   });
   const [schemaText, setSchemaText] = React.useState("");
   const [bound, setBound] = React.useState<string[]>([]);
-  const [deferred, setDeferred] = React.useState(false);
   const [enabled, setEnabled] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [paramsText, setParamsText] = React.useState("");
@@ -624,7 +582,7 @@ function CustomToolDialog({
   // (re)load form state when opening.
   const [draftVersion, resetDraft] = React.useReducer((n: number) => n + 1, 0);
   useSettingsDraft(
-    { key, description, kind, executable, directory, usageHelp, whenToUse, ex, schemaText, bound, deferred, enabled },
+    { key, description, kind, executable, directory, usageHelp, whenToUse, ex, schemaText, bound, enabled },
     draftVersion,
     !!edit,
   );
@@ -658,7 +616,6 @@ function CustomToolDialog({
       });
       setSchemaText("");
       setBound([]);
-      setDeferred(false);
       setEnabled(true);
       return;
     }
@@ -684,7 +641,6 @@ function CustomToolDialog({
     });
     setSchemaText(t.schema && Object.keys(t.schema).length ? JSON.stringify(t.schema, null, 2) : "");
     setBound(t.agents ?? []);
-    setDeferred(!!t.deferred);
     setEnabled(t.enabled);
   }, [edit]);
 
@@ -765,7 +721,6 @@ function CustomToolDialog({
       enabled,
       kind,
       exec: buildExec(),
-      deferred: isShell ? false : deferred,
       executable: isShell ? executable.trim() : "",
       directory: isShell ? directory.trim() : "",
       usage_help: isShell ? usageHelp.trim() : "",
@@ -1076,12 +1031,6 @@ function CustomToolDialog({
             <label htmlFor="custom-tool-enabled" className="flex items-center gap-2 text-sm">
               <Switch id="custom-tool-enabled" checked={enabled} onCheckedChange={setEnabled} /> 启用
             </label>
-            {kind !== "shell" && (
-              <label htmlFor="custom-tool-deferred" className="flex items-center gap-2 text-sm">
-                <Switch id="custom-tool-deferred" checked={deferred} onCheckedChange={setDeferred} />{" "}
-                deferred（大量不常用工具才开）
-              </label>
-            )}
           </div>
 
           <FieldGroup className="gap-3 rounded-md border p-3">

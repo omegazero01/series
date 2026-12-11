@@ -761,36 +761,8 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "读取工具调用统计失败")
 		return
 	}
-	loading := builtinLoadingMode(pg)
-	var search *db.Tool
-	for _, tool := range ts {
-		if tool.Key == agent.BuiltinSearchName {
-			search = tool
-		}
-	}
 	for _, tool := range ts {
 		tool.Calls = counts[tool.Key]
-		var schema any
-		if json.Unmarshal(tool.Schema, &schema) == nil {
-			raw, _ := json.Marshal(schema)
-			tool.SchemaBytes = len(raw)
-		}
-		if tool.System {
-			tool.Loading = map[string]string{}
-			for _, role := range tool.Agents {
-				state := "on_demand"
-				if loading == "direct" || search == nil || !search.Enabled || !contains(search.Agents, role) || agent.BuiltinResident(role, tool.Key) {
-					state = "resident"
-				}
-				if !tool.Enabled {
-					state = "disabled"
-				}
-				if !agent.BuiltinRoleAllows(role, tool.Key) {
-					state = "forbidden"
-				}
-				tool.Loading[role] = state
-			}
-		}
 	}
 	writeJSON(w, 200, map[string]any{"tools": ts})
 }
@@ -1322,7 +1294,7 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 	if body.Compatibility != "" {
 		fmt.Fprintf(&sb, "compatibility: %s\n", body.Compatibility)
 	}
-	// mcps: MCP servers this skill unlocks on load (skill-gated deferred tools).
+	// mcps: MCP servers that become visible with this skill's agent binding.
 	if mcps := cleanStrs(body.MCPs); len(mcps) > 0 {
 		fmt.Fprintf(&sb, "mcps: %s\n", strings.Join(mcps, ", "))
 	}

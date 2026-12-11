@@ -3486,7 +3486,6 @@ export const tools: Tool[] = [
     enabled: true,
     kind: "shell",
     exec: {},
-    deferred: false,
     directory: "/usr/local/bin",
     usage_help: "nmap [options] target",
     when_to_use: "需要探测目标开放端口和服务时",
@@ -3511,7 +3510,6 @@ export const tools: Tool[] = [
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 export const settings: Settings = {
-  builtin_tool_loading: "on_demand",
   traffic_capture: true,
   agent_traffic_binding: false,
   traffic_skip_static: true,

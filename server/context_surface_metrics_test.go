@@ -10,8 +10,7 @@ import (
 )
 
 // Fixed fresh-install catalog (no custom/MCP/skills, capture enabled); include
-// evidence/reporter bindings, orchestration, platform and SDK tools. Measures the
-// assembled catalog only; optional runtime web/memory/process controls are extra.
+// evidence/reporter bindings, orchestration, platform and SDK tools.
 func TestDefaultContextSurfaceMetrics(t *testing.T) {
 	s := &Server{}
 	type def struct {
@@ -74,33 +73,14 @@ func TestDefaultContextSurfaceMetrics(t *testing.T) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		total, initial := 0, 0
-		var catalog []actool.CoreTool
+		total := 0
 		for _, key := range keys {
 			d := defs[key]
 			d.schema = applyContextPolicy(actool.Build(actool.Spec{Name: d.name, Schema: d.schema}), defaultContextAccess(role)).InputSchema()
 			b, _ := json.Marshal(map[string]any{"name": d.name, "description": d.desc, "parameters": d.schema})
 			total += len(b)
-			catalog = append(catalog, actool.Build(actool.Spec{Name: d.name, Description: d.desc, Schema: d.schema}))
-		}
-		resident, deferred := agent.OnDemandTools(catalog, agent.DeferredInfo{}, role)
-		for _, schema := range actool.NewRegistry(resident...).Schemas() {
-			if !contains(deferred.Deferred, schema.Name) {
-				b, _ := json.Marshal(map[string]any{"name": schema.Name, "description": schema.Description, "parameters": schema.InputSchema})
-				initial += len(b)
-			}
-		}
-		deferredNames := deferred.GlobalNames
-		nDeferred := len(deferred.Deferred)
-		if nDeferred > 0 {
-			initial += len(actool.RenderDeferredToolsBlock(deferredNames))
-			reg := actool.NewRegistry()
-			for _, tool := range []actool.CoreTool{actool.NewSearchExtraTools(reg, deferredNames), actool.NewExecuteExtraTool(reg, nil)} {
-				b, _ := json.Marshal(map[string]any{"name": tool.Name(), "description": tool.Description(), "parameters": tool.InputSchema()})
-				initial += len(b)
-			}
 		}
 
-		t.Logf("role=%s catalog=%d all_schema_bytes=%d tiered_schema_and_deferred_names_bytes=%d deferred=%d", role, len(keys), total, initial, nDeferred)
+		t.Logf("role=%s catalog=%d direct_schema_bytes=%d", role, len(keys), total)
 	}
 }

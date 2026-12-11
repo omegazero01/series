@@ -1061,7 +1061,6 @@ export interface ModelRequestBytes {
 }
 
 export interface Settings {
-  builtin_tool_loading?: "on_demand" | "direct";
 	 external_process_limits?: ModelRequestLimits;
 	 external_process_usage?: ModelRequestLimits & { active: number; queued: number };
   model_request_bytes?: ModelRequestBytes;
@@ -1391,8 +1390,6 @@ export interface MissingSkill {
 // the key and the parameter *structure* (name/type/required) — the per-param
 // description/default and the agent binding are what move.
 export interface Tool {
-  loading?: Record<string, "resident" | "on_demand" | "disabled" | "forbidden">;
-  schema_bytes?: number;
   key: string;
   system: boolean;
   description: string;
@@ -1403,7 +1400,6 @@ export interface Tool {
   kind?: "builtin" | "shell" | "command" | "script" | "http"; // 自定义工具类型
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   exec?: Record<string, any>; // 自定义工具执行规格(kind!=builtin)
-  deferred?: boolean; // schema 延迟(SearchExtraTools/ExecuteExtraTool)
   executable?: string; // shell 命令名或绝对路径，留空使用 key
   directory?: string; // shell 专属：工具所在目录，仅作为 Bash 环境提示
   usage_help?: string; // shell 专属：工具用法帮助

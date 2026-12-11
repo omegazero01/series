@@ -63,7 +63,9 @@ func TestWireTools(t *testing.T) {
 	if bash, ok := worker["Bash"]; !ok {
 		t.Error("worker lost Bash (should pass through)")
 	} else {
-		want := actool.NewBash().Description() + shellToolDirectory(mustToolRows(t, pg), "worker") + "\n\n" + actool.NewBash().Prompt()
+		// Local host notes are always appended (Windows PowerShell semantics and
+		// recorded host lessons), then the catalog's shell declarations.
+		want := actool.NewBash().Description() + agent.HostEnvironmentNote() + agent.HostLessonNote() + shellToolNote(mustToolRows(t, pg), "worker")
 		if bash.Description() != want {
 			t.Errorf("Bash description = %q, want catalog shell hints appended", bash.Description())
 		}
